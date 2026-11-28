@@ -36,7 +36,7 @@ own rigged model as "rig_glb").
                                                       facing, by face landmarks; --apply writes the factors as "head_fit", then `finish`
 
 Look at each paid step's input before running it (the turnaround before `3d`; the renders before `draw`). Keys in the environment:
-OPENAI_API_KEY and TRIPO_API_KEY (MESHY_API_KEY only with "modeler": "meshy"). Files go to <the spec's folder>/<name>/.
+Codex CLI handles drawing. TRIPO_API_KEY and MESHY_API_KEY are for the optional remote 3D steps. Files go to <the spec's folder>/<name>/.
 """
 import argparse, base64, functools, json, os, re, shutil, sys, time, urllib.error, urllib.request, uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -68,7 +68,6 @@ CAM = 'from above'                                                            # 
 CAM_SIDE = "straight from the side, level with the figure (a side-scrolling game's flat side view, NOT from above)"
 PAIR = {'east': 'west', 'west': 'east', 'north-east': 'north-west', 'north-west': 'north-east', 'south-east': 'south-west', 'south-west': 'south-east'}
 CW, CH = 384, 1024                                                            # a sheet's cell (4 across a 1536×1024 picture)
-PRICE = {'image_in': 8e-6, 'text_in': 5e-6, 'image_out': 30e-6}
 
 
 def load(path):
@@ -181,41 +180,19 @@ def need(var):
 
 def gate(args, what):
     print(what)
-    if not args.yes: print('not spent - run again with --yes'); return False
+    if not args.yes: print('run again with --yes to proceed'); return False
     return True
 
 
-# --- OpenAI images --------------------------------------------------------------------------------------------------------------------
-class Refused(Exception):
-    """OpenAI's safety check turned a picture down three times running (it does now and then, at random, on legs and short skirts)"""
+# --- Image drawing -------------------------------------------------------------------------------------------------------------------
+from codexdraw import DrawError, draw as codex_draw
 
 
 def gpt(prompt, imgs, out, size):
-    if os.environ.get('SPRITECAST_DRAW') == 'manual':            # drawn by hand in the ChatGPT app: no key, nothing spent (manualdraw.py)
-        import manualdraw; return manualdraw.draw(prompt, imgs, out, size)
-    key = need('OPENAI_API_KEY'); model = os.environ.get('SPRITECAST_MODEL', 'gpt-image-2.6-sunburst')
-    fields = {'model': model, 'prompt': prompt, 'size': size, 'quality': os.environ.get('SPRITECAST_QUALITY', 'high'), 'background': 'opaque',
-              'output_format': 'png', 'n': '1'}
-    b = uuid.uuid4().hex; body = b''
-    for k, v in fields.items(): body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-    for p in imgs:
-        body += (f'--{b}\r\nContent-Disposition: form-data; name="image[]"; filename="{Path(p).name}"\r\nContent-Type: image/png\r\n\r\n'.encode()
-                 + Path(p).read_bytes() + b'\r\n')
-    body += f'--{b}--\r\n'.encode()
-    req = urllib.request.Request('https://api.openai.com/v1/images/edits', data=body, method='POST',
-                                 headers={'Authorization': f'Bearer {key}', 'Content-Type': f'multipart/form-data; boundary={b}'})
-    for attempt in range(4):
-        try: j = json.load(urllib.request.urlopen(req, timeout=600)); break
-        except urllib.error.HTTPError as e:
-            msg = e.read()[:300].decode(errors='replace')
-            if e.code in (429, 500, 502, 503, 504) and attempt < 3: time.sleep(15 * (attempt + 1)); continue
-            if e.code == 400 and 'safety' in msg:                  # the same request often passes the next time
-                if attempt < 2: print(f'  {Path(out).name}: turned down by OpenAI\'s safety check - asking again', flush=True); time.sleep(5); continue
-                raise Refused(msg)
-            sys.exit(f'OpenAI HTTP {e.code} {msg}')
-    Path(out).write_bytes(base64.b64decode(j['data'][0]['b64_json']))
-    u = j.get('usage', {}); i = u.get('input_tokens_details', {})
-    return i.get('image_tokens', 0) * PRICE['image_in'] + i.get('text_tokens', 0) * PRICE['text_in'] + u.get('output_tokens', 0) * PRICE['image_out']
+    if os.environ.get('SPRITECAST_DRAW') == 'manual':
+        import manualdraw
+        return manualdraw.draw(prompt, imgs, out, size)
+    return codex_draw(prompt, imgs, out, size)
 
 
 # --- turnaround -----------------------------------------------------------------------------------------------------------------------
@@ -265,7 +242,7 @@ def cut_views(d):
 def turnaround(s, d, args):
     out = d / 'turnaround/turn.png'
     if out.exists() and not args.again: cut_views(d); return print(f'turnaround: {out} is there (--again to draw anew); views cut')
-    if not gate(args, 'turnaround: one OpenAI picture, about $0.09'): return
+    if not gate(args, 'turnaround: one drawing via Codex CLI'): return
     imgs = [s['design']] + ([s['face']] if s.get('face') else [])
     cost = gpt((TURN_ANIMAL if s['kind'] == 'animal' else TURN).format(face='. Image 2 is a close-up of the face to reproduce exactly' if s.get('face') else '', desc=s['description']), imgs, out, '1536x1024')
     cut_views(d); print(f'turnaround: {out} (${cost:.3f}) - check it (both sides the same, nothing hanging over the arms) before `model`')
@@ -710,7 +687,7 @@ def draw_walk(s, d, dr, again, only_groups=None, name='walk'):
              f"THE HEAD in every cell: {head_as_render(dr) if a.get('head') == 'as_render' and dr.startswith('south') else head_words(dr, who == 'animal')}.{held} {words}\n" + frame_rules(s, bool(hold), hand_of(hold)))
         (d / f'draw/{name}-{dr}-prompt-{g}.txt').write_text(P)
         try: cost += gpt(P, [rs] + imgs, out, '1536x1024')
-        except Refused: print(f'draw: {out.name} turned down by OpenAI\'s safety check three times - left as it was; run it again later, or say less about skin and length in the description')
+        except DrawError as error: print(f'{out.name}: {error}', file=sys.stderr)
     return cost
 
 
@@ -780,7 +757,7 @@ def draw_frame(s, d, name, dr, k):
          f"{head_as_render(dr) if a.get('head') == 'as_render' and dr.startswith('south') else head_words(dr, False)}.{held} {words}\n" + frame_rules(s, bool(hold), hand_of(hold)))
     (d / f'draw/{name}-{dr}-single-{k}-prompt.txt').write_text(P); out = d / f'draw/{name}-{dr}-single-{k}.png'
     try: return gpt(P, [rs] + imgs, out, '1536x1024')
-    except Refused: print(f'draw: {out.name} turned down by OpenAI\'s safety check three times - left as it was'); return 0
+    except DrawError as error: print(f'{out.name}: {error}', file=sys.stderr); return 0
 
 
 def frame_step(s, d, args):
@@ -789,7 +766,7 @@ def frame_step(s, d, args):
     name, dr, k = args.only, args.facing, (args.frame or 0) - 1
     if name not in s['actions'] or dr not in DIRS or not 0 <= k < s['actions'][name]['frames']: sys.exit('frame: --only <an action>, --facing <one of the 8>, --frame <1..its frames>')
     if not (d / f'draw/{name}-{dr}-drawn-{k // 4}.png').exists(): sys.exit(f'frame: draw {name} {dr} first (its sheet is the style the frame is drawn to)')
-    if not gate(args, f'frame: {name} {dr} frame {k + 1} drawn alone, about $0.08 (OpenAI)'): return
+    if not gate(args, f'frame: {name} {dr} frame {k + 1} drawn alone via Codex CLI'): return
     one = d / f'draw/{name}-{dr}-single-{k}.png'
     if one.exists(): shutil.copy2(one, one.with_suffix('.before.png'))
     print(f'frame: ${draw_frame(s, d, name, dr, k):.2f}'); rep_ = {}; finish_action(s, d, name, rep_); print(rep_.get(f'{name} {dr}'))
@@ -858,7 +835,7 @@ def draw_idle(s, d, again):
              f"{'THE HEADS -' if len(ds) > 1 else 'THE HEAD:'} {turns}.{held} {words}\n" + frame_rules(s, bool(hold), hand_of(hold)))
         (d / f'draw/idle-prompt-{g}.txt').write_text(P)
         try: cost += gpt(P, [rs] + imgs, out, '1536x1024')
-        except Refused: print(f'draw: {out.name} turned down by OpenAI\'s safety check three times - left as it was; run it again later, or say less about skin and length in the description')
+        except DrawError as error: print(f'{out.name}: {error}', file=sys.stderr)
     return cost
 
 
@@ -901,7 +878,7 @@ def sit_draw(s, d, args):
     if not (d / f'draw/walk-{FRONT}-drawn-0.png').exists(): sys.exit('sit: draw the walk first - the seated views follow its drawing')
     groups = idle_groups()
     todo = [g for g in range(len(groups)) if args.again or not (d / f'draw/sit-drawn-{g}.png').exists()]          # (eight facings: two sheets; four: one)
-    if todo and not gate(args, f'sit: {len(todo)} sheets of 4 seated views, about ${len(todo) * 0.11:.2f} (OpenAI)'): return
+    if todo and not gate(args, f'sit: {len(todo)} sheets of 4 seated views via Codex CLI'): return
     bb = union([d / f'render/sit-{x}.png' for x in DIRS]); cost = 0; who = 'person'
     for g, ds in enumerate(groups):
         rs = d / f'draw/sit-renders-{g}.png'; sheet_of([d / f'render/sit-{x}.png' for x in ds], bb, rs); out = d / f'draw/sit-drawn-{g}.png'
@@ -918,7 +895,7 @@ def sit_draw(s, d, args):
              f"between the cells. The same person in all 4. THE HEADS - {turns}. {words}\n" + frame_rules(s))
         (d / f'draw/sit-prompt-{g}.txt').write_text(P)
         try: cost += gpt(P, [rs] + imgs, out, '1536x1024')
-        except Refused: print(f'sit: {out.name} turned down by OpenAI\'s safety check three times - left as it was; run it again later')
+        except DrawError as error: print(f'{out.name}: {error}', file=sys.stderr)
     print(f'sit: drawn (${cost:.2f})'); sit_finish(s, d)
 
 
@@ -948,7 +925,7 @@ def draw(s, d, args):
     n = sum(todo(f'walk-{x}-drawn-{k}.png') for x in walks for k in range(-(-s['frames'] // 4))) + (sum(todo(f'idle-drawn-{k}.png') for k in range(len(idle_groups()))) if 'idle' in only else 0)
     n += sum(todo(f'{nm}-{x}-drawn-{k}.png') for nm, a in s['actions'].items() if (nm in only or not args.only) and (d / f'render/{nm}-{FRONT}-0.png').exists()
              for x in action_dirs(s) for k in range(-(-a['frames'] // 4)))
-    if n and not gate(args, f'draw: {n} sheets of 4 frames, about ${n * 0.11:.2f} (OpenAI)'): return
+    if n and not gate(args, f'draw: {n} sheets of 4 frames via Codex CLI'): return
     cost = 0
     if FRONT in walks: cost += draw_walk(s, d, FRONT, args.again); walks.remove(FRONT)   # the front first: the rest follow it
     with ThreadPoolExecutor(6) as ex: cost += sum(ex.map(lambda x: draw_walk(s, d, x, args.again), walks))
@@ -1483,7 +1460,7 @@ def draw_single(s, d, dr, k):
     (d / f'draw/walk-{dr}-single-{k}-prompt.txt').write_text(P)
     out = d / f'draw/walk-{dr}-single-{k}.png'
     try: return gpt(P, [rs] + imgs, out, '1536x1024')
-    except Refused: print(f'draw: {out.name} turned down by OpenAI\'s safety check three times - left as it was; run it again later, or say less about skin and length in the description'); return 0
+    except DrawError as error: print(f'{out.name}: {error}', file=sys.stderr); return 0
 
 
 def redraw_actions(s, d, args):
@@ -1502,7 +1479,7 @@ def redraw_actions(s, d, args):
     if looked: print('redraw: a little off the render (left as drawn - look at them; `redraw --low` draws them again too): ' + ', '.join(looked))
     if not todo: return 0
     print('redraw: ' + ', '.join(f'{n} {dr} {g * 4 + 1}-{g * 4 + 4} (lowest {lo:.2f})' for n, dr, g, _, lo in todo))
-    if not gate(args, f'redraw: {len(todo)} action sheets, about ${len(todo) * 0.11:.2f} (OpenAI)'): return 0
+    if not gate(args, f'redraw: {len(todo)} action sheets via Codex CLI'): return 0
     for n, dr, g, _, _ in todo:
         f = d / f'draw/{n}-{dr}-drawn-{g}.png'; f.replace(f.with_suffix('.prev.png'))
         draw_walk(s, d, dr, False, [g], name=n)
@@ -1551,7 +1528,7 @@ def redraw(s, d, args):
     for p in pairs: print(f'redraw: {p} still low after two tries - its pair {PAIR[p]} ' + (f'drawn ({len(pair_sheets[p])} sheets) and ' if pair_sheets[p] else '') + 'the better of the two flipped onto the other')
     if singles: print('redraw: single frames ' + ', '.join(f'{dr} {k + 1} ({v:.2f})' for dr, k, v in singles))
     n = len(sheets) + sum(len(v) for v in pair_sheets.values()) + len(singles)
-    if n and not gate(args, f'redraw: {n} drawings, about ${n * 0.11:.2f} (OpenAI)'): return
+    if n and not gate(args, f'redraw: {n} drawings via Codex CLI'): return
     before = {}
     for dr, g, lo, mean in sheets:
         f = d / f'draw/walk-{dr}-drawn-{g}.png'; f.replace(f.with_suffix('.prev.png'))

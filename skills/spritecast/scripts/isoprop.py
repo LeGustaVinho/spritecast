@@ -12,9 +12,9 @@ image model redrawing it in your art style, then cut out, fitted back onto the g
 
 Output goes to <the spec's folder>/<spec name>/ (or --out DIR); a spec with several `views` gets a folder per view (turn-<deg>/).
 `draw` never overwrites an existing drawn.png (pass --again).
-Environment: OPENAI_API_KEY (draw only); TRIPO_API_KEY (model only); SPRITECAST_MODEL (default gpt-image-2.6-sunburst), SPRITECAST_QUALITY (low|medium|high, default high).
+Drawing uses Codex CLI. The optional remote 3D model step uses TRIPO_API_KEY.
 """
-import argparse, base64, json, math, os, sys, time, urllib.error, urllib.request, uuid
+import argparse, base64, json, math, os, sys, time, urllib.error, urllib.request
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import browser as BROWSER  # noqa: E402
 import numpy as np
@@ -24,7 +24,6 @@ from scipy import ndimage
 HERE = Path(__file__).resolve().parent
 STYLES = HERE.parent / 'styles'
 MAGENTA = (255, 0, 255)
-PRICE = {'image_in': 8e-6, 'text_in': 5e-6, 'image_out': 30e-6}       # USD per token (OpenAI, gpt-image-2.5 and 2.6: the same)
 # camera presets: pitch = degrees the camera looks down, yaw = how far the prop is turned (45: its footprint a diamond, 90: square on,
 # its +y side toward the viewer); words = how the prompt names the view
 CAMERAS = {
@@ -330,49 +329,25 @@ def draw(spec, d, args):
     vs = views(spec, d); todo = [(t, vd) for t, vd in vs if args.again or not (vd / 'drawn.png').exists()]
     if args.only: todo = [(t, vd) for t, vd in todo if vd.name in args.only.split(',') or str(t) in args.only.split(',')]
     if not todo: return print('draw: every view is drawn already (--again to draw anew)')
-    model = os.environ.get('SPRITECAST_MODEL', 'gpt-image-2.6-sunburst'); quality = os.environ.get('SPRITECAST_QUALITY', 'high')
-    out_tok = {'low': 196, 'medium': 439, 'high': 1756}.get(quality, 1756)
-    est = sum((2600 if vd == vs[0][1] else 3900) * PRICE['image_in'] + 450 * PRICE['text_in'] + out_tok * PRICE['image_out'] for _, vd in todo)
-    manual = os.environ.get('SPRITECAST_DRAW') == 'manual'          # drawn by hand in the ChatGPT app (manualdraw.py): no key, nothing spent, nothing to confirm
-    key = os.environ.get('OPENAI_API_KEY')
-    if manual: print(f'draw: {len(todo)} view(s), by hand in the ChatGPT app - nothing spent')
-    else:
-        print(f'draw: {len(todo)} view(s), {model}, quality {quality}, about ${est:.2f}')
-        if not args.yes: return print('draw: not spent — run again with --yes')
-        if not key: sys.exit('draw: set OPENAI_API_KEY (or SPRITECAST_DRAW=manual to draw it yourself in the ChatGPT app)')
-    for t, vd in todo:                                                         # the first view first: the others follow its drawing
-        ref = vs[0][1] / 'drawn.png' if vd != vs[0][1] else None
+    manual = os.environ.get('SPRITECAST_DRAW') == 'manual'
+    print(f'draw: {len(todo)} view(s), ' + ('by hand' if manual else 'via Codex CLI'))
+    if not (manual or args.yes):
+        return print('draw: run again with --yes to proceed')
+    for _, view_dir in todo:
+        ref = vs[0][1] / 'drawn.png' if view_dir != vs[0][1] else None
         if ref is not None and not ref.exists(): sys.exit('draw: the first view has no drawing yet')
-        draw_one(spec, vd, args, model, quality, key, ref)
+        draw_one(spec, view_dir, args, ref)
 
 
-def draw_one(spec, d, args, model, quality, key, ref):
+def draw_one(spec, d, args, ref):
+    from charpipe import gpt
     out = d / 'drawn.png'
     imgs = [d / 'input.png', style_of(spec, args.spec)] + ([ref] if ref else [])
-    size = '%dx%d' % Image.open(imgs[0]).size
+    with Image.open(imgs[0]) as guide:
+        size = '%dx%d' % guide.size
     yaw = json.loads((d / 'render.json').read_text()).get('camera', {}).get('yaw', 45)
-    fields = {'model': model, 'prompt': prompt(spec, first=bool(ref), yaw=yaw), 'size': size, 'quality': quality, 'background': 'opaque', 'output_format': 'png', 'n': '1'}
-    if os.environ.get('SPRITECAST_DRAW') == 'manual':
-        import manualdraw; manualdraw.draw(fields['prompt'], imgs, out, size); return print(f'draw: {out}  (drawn by hand)')
-    b = uuid.uuid4().hex; body = b''
-    for k, v in fields.items(): body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-    for p in imgs:
-        body += (f'--{b}\r\nContent-Disposition: form-data; name="image[]"; filename="{p.name}"\r\nContent-Type: image/png\r\n\r\n'.encode()
-                 + p.read_bytes() + b'\r\n')
-    body += f'--{b}--\r\n'.encode()
-    req = urllib.request.Request('https://api.openai.com/v1/images/edits', data=body, method='POST',
-                                 headers={'Authorization': f'Bearer {key}', 'Content-Type': f'multipart/form-data; boundary={b}'})
-    t = time.time()
-    for attempt in range(4):
-        try: j = json.load(urllib.request.urlopen(req, timeout=600)); break
-        except urllib.error.HTTPError as e:
-            msg = e.read()[:300].decode(errors='replace')
-            if e.code in (429, 500, 502, 503, 504) and attempt < 3: time.sleep(15 * (attempt + 1)); continue
-            sys.exit(f'draw: HTTP {e.code} {msg}')
-    out.write_bytes(base64.b64decode(j['data'][0]['b64_json']))
-    u = j.get('usage', {}); i = u.get('input_tokens_details', {})
-    cost = i.get('image_tokens', 0) * PRICE['image_in'] + i.get('text_tokens', 0) * PRICE['text_in'] + u.get('output_tokens', 0) * PRICE['image_out']
-    print(f'draw: {out}  ({time.time() - t:.0f} s, ${cost:.3f})')
+    gpt(prompt(spec, first=bool(ref), yaw=yaw), imgs, out, size)
+    print(f'draw: {out}')
 
 
 # --- a detailed 3D model (Tripo) in place of the blocks ----------------------------------------------------------------------------

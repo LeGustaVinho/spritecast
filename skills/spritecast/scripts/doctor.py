@@ -7,7 +7,7 @@
 
 The last line is always `PYTHON=<path>`: the interpreter to run isoprop.py / charpipe.py with.
 """
-import argparse, os, subprocess, sys
+import argparse, os, shutil, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -74,12 +74,13 @@ def main():
         mp = charlib.seg_model(fetch=False)
         if not mp and a.fix and a.characters: mp = charlib.seg_model()
     line(bool(mp), 'BiRefNet lite (224 MB)', str(mp) if mp else 'fetched by itself the first time a character is finished or a creature cut (or --fix --characters)')
-    print('keys (the plugin\'s settings: /plugin -> SpriteCast, or the environment; never pasted into the chat):')
-    for k, why in (('OPENAI_API_KEY', 'drawing - props and characters (about $0.07 a prop, ~$2.2 a walking character; ~$1.5 with "mirror": true)'),
-                   ('TRIPO_API_KEY', 'characters: the 3D model and its rig and walk; props: an optional detailed model'),
+    codex = shutil.which(os.environ.get('SPRITECAST_CODEX', 'codex'))
+    line(bool(codex), codex or 'Codex CLI', 'drawing – sign in with your ChatGPT account via codex login')
+    print('keys for optional remote 3D model steps:')
+    for k, why in (('TRIPO_API_KEY', 'characters: the 3D model and its rig and walk; props: an optional detailed model'),
                    ('MESHY_API_KEY', 'optional: characters\' 3D model by Meshy instead ("modeler": "meshy")')):
         line(bool(os.environ.get(k)), k, why)
-    print('ready: guides and the free trial' + (' - and drawing' if os.environ.get('OPENAI_API_KEY') else ' (drawing needs OPENAI_API_KEY)') if ok
+    print('ready: guides and the free trial' + (' - and drawing' if codex else ' (drawing needs Codex CLI)') if ok
           else 'not ready: run with --fix')
     print(f'PYTHON={py}')
     sys.exit(0 if ok else 1)

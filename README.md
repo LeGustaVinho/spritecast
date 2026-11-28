@@ -1,7 +1,7 @@
 <h1 align="center"><img src="docs/banner.gif" alt="SpriteCast" width="100%"></h1>
 
 <p align="center"><b>One illustration in. A game character out.</b><br>
-A 2D sprite generator for Claude Code, isometric or side-scrolling: 8-direction walks, actions and pixel art<br>
+A 2D sprite generator for Codex CLI, isometric or side-scrolling: directional walks, actions and pixel art<br>
 at your game's camera angle, a 3D shadow under every frame, the props to stand beside them -<br>
 and, with no Tripo and no 3D model of each, characters, monsters and townspeople drawn over SpriteCast's own 3D mannequin.</p>
 
@@ -14,7 +14,7 @@ and, with no Tripo and no 3D model of each, characters, monsters and townspeople
 <a href="#a-side-scrolling-game-one-facing-and-monsters-drawn-in-2d">Side-scrollers</a> ·
 <a href="#pixel-art-arcade-size">Pixel art</a> ·
 <a href="#props-and-scenery">Props</a> ·
-<a href="#install">Install</a> ·
+<a href="docs/guide/codex.md">Codex CLI setup</a> ·
 <a href="#faq">FAQ</a> ·
 <a href="README.ko.md">한국어</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a>
 </p>
@@ -23,16 +23,11 @@ and, with no Tripo and no 3D model of each, characters, monsters and townspeople
 
 <p align="center"><i>The same image model, the same character sheet. Left: GPT asked for a walk, as it came out. Right: what the 3D adds.<br>Bottom: a side-scroller's creatures and people, each beside the plain mannequin whose walk it was drawn on.</i></p>
 
-```
-claude plugin marketplace add Sunghwan0112/spritecast
-claude plugin install spritecast@spritecast
-```
+This fork draws through the native image tool in Codex CLI, using your ChatGPT login.
+The [Codex CLI guide](docs/guide/codex.md) shows the setup and the four-direction Human-1 workflow.
+The installation steps and image pricing later in this README describe the original upstream release.
 
-Then just ask: *"Here's my character (hero.png). Make her walk in 8 directions."*
-**To try it free, with no key**, ask Claude to *"try SpriteCast"*.
-
-An image model (OpenAI's, with your own key) does the drawing. The body, the motion, the angle and the shadow come from 3D - so
-every frame is the same person, and she actually walks.
+In the original 3D-based workflows, the body, motion, angle and shadow come from the 3D guide.
 
 **Everything at one angle.** What makes an isometric game look AI-made is rarely one bad sprite - it is things seen from different cameras side by side: a character drawn from above, standing on a square tile laid flat, beside a front-on heart and potion from an icon pack. Draw everything at the same iso view and in the same light - the character, the trees and the ground, and also the heart and the potion she picks up, each from its own 3D model with its shadow - and the game stops looking pasted together. (What sits on the screen, like her hearts at the top, can stay front-on - drawn from the same 3D heart.)
 

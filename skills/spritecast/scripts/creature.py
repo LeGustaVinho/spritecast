@@ -106,17 +106,18 @@ def blank(d):
 
 
 def draw(what, P, imgs, out, size):
-    """one OpenAI picture (charpipe's gpt); its safety check turning it down three times running stops the step with a word, not a traceback"""
-    try: return CP.gpt(P, imgs, out, size)
-    except CP.Refused: sys.exit(f'{what}: turned down by OpenAI\'s safety check three times - {out.name} left as it was. Run it again later, or say '
-                                f'it in other words in the spec ("what", or the sheet\'s "moments")')
+    """Draw using the configured SpriteCast backend."""
+    try:
+        return CP.gpt(P, imgs, out, size)
+    except CP.DrawError as error:
+        sys.exit(f'{what}: {error}')
 
 
 def design(s, d, root, args):
     out = d / 'design.png'
     if out.exists() and not args.again: return print(f'design: {out} is there (--again to draw it anew)')
     if not s.get('style'): sys.exit('spec: "style" is missing - a picture drawn in the look the creature is to have (a character of the game)')
-    if not CP.gate(args, 'design: one OpenAI picture, about $0.06'): return
+    if not CP.gate(args, 'design: one drawing via Codex CLI'): return
     words = STYLE + (f" ({s['style_words']})" if s.get('style_words') else ''); imgs = [root / s['style']]
     if s['person']:                       # a person is drawn to the mannequin: standing as it stands, of its build (an animal's mannequin is fitted to the design instead)
         idle = d / f'mannequin/render/idle-{design_facing(s)}.png'
@@ -344,7 +345,7 @@ def walk(s, d, root, args):
     if s['person'] and g.stat().st_mtime > ds.stat().st_mtime:          # a person's design is drawn FROM the mannequin's standing view: a mannequin changed after it
         print('walk: NOTE - walk-guide.png was made after design.png. If the mannequin changed since the design was drawn to it (another "mannequin" or "turn"), '
               'draw the design again first (`design --again`); if `mannequin` was only run again as it was, this is fine')
-    if not CP.gate(args, 'walk: one OpenAI picture, about $0.06'): return
+    if not CP.gate(args, 'walk: one drawing via Codex CLI'): return
     P = walk_prompt(s['frames'], s['person']); (d / 'walk-prompt.txt').write_text(P); c = draw('walk', P, [g, ds], out, f'{SHEET[0]}x{SHEET[1]}')
     print(f'walk: {out}  ${c:.2f}'); cut_walk(s, d); cut_stand(s, d) if s['person'] else None
 
@@ -696,7 +697,7 @@ def walk_grid(s, d, root, args):
     if bad: sys.exit(f'walk: --only {",".join(bad)} - the facings drawn here are {", ".join(s["drawn"])}' + (f' ({", ".join(s["mirrored"])} flipped from their pairs)' if s['mirrored'] else ''))
     jobs = [(x, g) for x in only for g in range(sheets_of(info, x)) if args.again or not drawn_path(s, d, x, g).exists()]
     if not jobs: print('walk: every facing asked for is drawn (--again to draw anew); cut'); return cut_grid(s, d)
-    if not CP.gate(args, f'walk: {len(jobs)} OpenAI picture{"s" if len(jobs) > 1 else ""}, about ${0.07 * len(jobs):.2f} - '
+    if not CP.gate(args, f'walk: {len(jobs)} drawing{"s" if len(jobs) > 1 else ""} via Codex CLI - '
                          + ', '.join(f'{x}' + (f' sheet {g + 1}' if s['pixel'] else '') for x, g in jobs)): return
     spent = 0.0
     for x, g in jobs:
@@ -901,7 +902,7 @@ def sheet(s, d, root, args, kind):
     out = d / f'{kind}-drawn.png'
     if out.exists() and not args.again: cut_sheet(s, d, kind); return print(f'sheet: {out} is there (--again to draw it anew); cut')
     if not (d / 'design.png').exists(): sys.exit('sheet: `design` first')
-    if not CP.gate(args, f'sheet {kind}: one OpenAI picture, about $0.06'): return
+    if not CP.gate(args, f'sheet {kind}: one drawing via Codex CLI'): return
     w = 'character' if s['person'] or s.get('noun') == 'character' else 'creature'            # ("noun": "character" - a person with no mannequin walk here: the game's own heroine, for a sheet of her struck)
     P = (f"Image 2 is a {w} of a side-scrolling game. Image 1 is the blank sheet to draw on. Draw the SAME {w} FOUR times in ONE ROW, side by side with clear white "
          f"space between them, read left to right - four moments of one animation: {s['sheets'][kind]['moments']} "

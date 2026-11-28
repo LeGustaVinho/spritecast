@@ -2,7 +2,7 @@
 name: spritecast
 description: Make 2D game sprites at their real size and exact camera angle, in the user's art style, from a 3D guide that an image model redraws. Use when the user asks for an isometric or top-down prop, furniture or object sprite (painted or pixel art, from any side, with its shadow); a standing NPC from a description; a character walking in 8 or 4 facings from one illustration, or its run, jump, attack, throw or a Mixamo FBX clip; pixel-art sprites or a sprite sheet of a character; a seated or sitting character, or one put on a chair or bench; a character for a side-scrolling game or platformer; monsters, enemies, animals or townspeople drawn straight in 2D on a mannequin's walk with no 3D model each (side view, from above in 8 facings, or pixel art); a four-legged animal's walk; a swing's effect, a meadow ground, or files for Godot, Unity, Phaser or Aseprite; or fixing a sprite by hand - pixel sprites in a local editor, a cut-out, a halo or what covers what on a touch-up page.
 license: MIT
-compatibility: Claude Code (runs Python, Playwright and a local Chrome/Chromium on the user's machine; calls the OpenAI Images API with the user's own key)
+compatibility: Codex CLI with ChatGPT login and native image generation. Python and Pillow for cardinal reference sheets. Playwright and Chrome/Chromium for 3D guides.
 ---
 
 # SpriteCast: game sprites at true size and angle, from a 3D guide
@@ -11,57 +11,31 @@ Asked for a game sprite, an image model draws it at a slightly wrong angle and s
 the model a guide it cannot misread - blocks at real size, a 3D model or a posed mannequin, rendered by the game's own camera - lets it
 redraw only the look, and lays the answer back on the guide: cut out, fitted, with a baked shadow and an anchor.
 
-Scripts are in `${CLAUDE_SKILL_DIR}/scripts/`; `PYTHON` below is the interpreter `doctor.py` prints. **Find the flow in the table
-below and read its reference file before the first step** - this file says what to ask and in which order; the reference has the spec.
+Scripts are in the `scripts/` directory next to this file. For 3D guide workflows, run `python scripts/doctor.py` from the
+skill directory. Its last line gives the Python interpreter to use. The CLI draws through its native image tool using ChatGPT login.
+Remote 3D steps for Tripo and Meshy are optional and use their own credentials.
 
-## Money: the rule for every flow
-- A paid step run **without `--yes` prints its cost and spends nothing**. Say that cost - and the total when there are several - wait
-  for a yes to THAT amount, then run it with `--yes`. One paid step at a time: never the next one because the last "looked fine".
-- Show the free render (the guide) before the paid drawing. Everything after follows the guide: a problem seen there is fixed there.
-- Never draw again (`--again`, `redraw`, `--redraw`) without asking. A drawing that came out wrong is usually the guide or the words.
-- What the scripts' gates say (OpenAI at quality `high`; the bill is usually a little under):
+For four transparent PNGs named `N.png`, `E.png`, `S.png` and `W.png`, use `scripts/referenceclips.py all REFERENCES OUTPUT --description "CHARACTER"`.
+It generates idle, walk, backward walk, left and right strafe, and fire-extinguishing clips for the four cardinal facings.
+Each clip produces a GIF and a PNG strip under `OUTPUT/out`. Use `pack` to re-export existing drawings.
 
-| step | about |
-|---|---|
-| a prop's or a standing person's drawing (`isoprop.py draw`) | $0.08 the first view, $0.09 each further one |
-| a character's turnaround | $0.09 |
-| a sheet of 4 frames (`charpipe.py draw`, `redraw`, `sit --draw`) | $0.11 - a walk with its standing views is 18 sheets in eight facings (~$2), 9 in four (~$1), 3 in a side view (~$0.33) |
-| one frame drawn alone (`charpipe.py frame`) | $0.08 |
-| a pixel-art sheet (`pixelart.py`) | $0.075 - a walk is 2 sheets a facing (~$1.35 in eight); an action with something held 4 |
-| a pixel prop's view (`proppixel.py`), a sheet of a prop's poses (`propanim.py`) | $0.08 |
-| a creature's design, its walk, a sheet of four moments (`creature.py`) | $0.06 each (a walk seen from above: each facing; as pixel art: ~$0.07 a sheet, two a facing) |
-| Tripo | a character's model + rig + walk ~75 credits (~85 if it comes back uncoloured), each extra action ~10; an animal's model ~30 (~40); a prop's model 20-40 |
-
-## Setup (once)
-1. `python3 ${CLAUDE_SKILL_DIR}/scripts/doctor.py` (any Python 3.9+; `python` on Windows) lists what is there and what each thing is
-   for; its last line `PYTHON=<path>` is the interpreter for every script. "not ready": say in a line what is missing and run it again
-   with `--fix` (a venv in ~/.cache/spritecast/, ~10 s). No Chrome or Edge: ask first, then `--fix --browser` (Playwright's Chromium,
-   ~150 MB). For characters and creatures add `--characters` (the 224 MB cut-out model, once).
-2. Keys: `OPENAI_API_KEY` for every drawing; `TRIPO_API_KEY` only for a 3D model - a walking character's model and rig, a prop's
-   detailed model (not for props from blocks, standing people or `creature.py`). They come from the plugin's settings (`/plugin` →
-   SpriteCast; a session-start hook hands them to the scripts), else from the environment. Missing: tell the user to put it in the
-   plugin's settings and restart Claude Code. Never ask for a key in the chat, never write one into a file, never print one.
-3. **No OpenAI key, or nothing to spend on drawing:** every drawing step can be done by hand in the ChatGPT app - `pixelart.py --manual`,
-   any other script with `SPRITECAST_DRAW=manual` in its environment. Each picture becomes a job on a local page (127.0.0.1:8790) with
-   what to attach and the prompt; the answer is taken from ~/Downloads. Read [reference/manual.md](reference/manual.md) and tell the
-   user what to expect: the same character a little plainer than the API's, a frame may need drawing again, the app's own limits.
-4. **A first-time user, or "try it" / "체험":** `PYTHON isoprop.py try [--out DIR]` - free, no key: an example's guide rendered on
-   their computer and finished with the drawing that came with it → show `preview.png` and `render.png`, then offer their own prop.
+The reference pages describe the upstream guide workflows. Their Images API pricing predates the Codex CLI backend.
+For commands that accept `--yes`, use it when ready to run the drawing or the explicitly requested remote 3D step.
 
 ## Which flow
 
-| the user wants | script | read first | keys | what is paid |
+| the user wants | script | read first | drawing and optional 3D services | generation steps |
 |---|---|---|---|---|
-| a prop, furniture, an object - isometric, top-down or front | `isoprop.py` | spec.md, tips.md | OpenAI | `draw`; `model` (Tripo) only for more detail |
-| scenery for a side-scrolling game (a wall, a house front) | `isoprop.py`, `"camera": {"pitch": 6, "yaw": 90}`, over a Tripo model | tips.md "Scenery for a side-scrolling game" | OpenAI + Tripo | `model`, `draw` |
-| a standing person in a pose (an NPC) | `isoprop.py`, a `character` spec | spec.md | OpenAI | `draw` |
-| a character that walks in 8 or 4 facings; its run, jump, attack | `charpipe.py` | character.md | OpenAI + Tripo | `turnaround`, `3d`, `draw`, `redraw` |
-| a four-legged animal walking in 8 facings | `charpipe.py`, `"kind": "animal"` | character.md "Animals" | OpenAI + Tripo | the same |
-| a side-scrolling game's hero - many moves, a thing in the hand | `charpipe.py`, `"view": "side"` | character.md | OpenAI + Tripo | the same, 3 sheets a walk |
-| monsters, animals, townspeople with no 3D model each - a side-scrolling game's, or walking in 8 facings seen from above, or as pixel art | `creature.py` | creature.md | OpenAI | `design`, `walk`, `sheet` |
-| pixel art of a character; of a prop | `pixelart.py`; `proppixel.py` | pixel.md | OpenAI (Tripo for a prop seen from several sides) | the sheets |
-| an isometric prop that moves (a ghost's arms); see-through; wind; a lamp's light; where it blocks | `proprig.py` + `propanim.py`; spec keys; `propshade.py`, `lightedit.py` | pixel.md | OpenAI for `propanim.py` only | `propanim.py`'s sheets |
-| a character sitting, or put on the user's chair | `charpipe.py sit`, `seat.py` | sitting.md | OpenAI | `sit --draw` |
+| a prop, furniture, an object - isometric, top-down or front | `isoprop.py` | spec.md, tips.md | Codex CLI | `draw`; `model` (Tripo) only for more detail |
+| scenery for a side-scrolling game (a wall, a house front) | `isoprop.py`, `"camera": {"pitch": 6, "yaw": 90}`, over a Tripo model | tips.md "Scenery for a side-scrolling game" | Codex CLI + Tripo | `model`, `draw` |
+| a standing person in a pose (an NPC) | `isoprop.py`, a `character` spec | spec.md | Codex CLI | `draw` |
+| a character that walks in 8 or 4 facings; its run, jump, attack | `charpipe.py` | character.md | Codex CLI + Tripo | `turnaround`, `3d`, `draw`, `redraw` |
+| a four-legged animal walking in 8 facings | `charpipe.py`, `"kind": "animal"` | character.md "Animals" | Codex CLI + Tripo | the same |
+| a side-scrolling game's hero - many moves, a thing in the hand | `charpipe.py`, `"view": "side"` | character.md | Codex CLI + Tripo | the same, 3 sheets a walk |
+| monsters, animals, townspeople with no 3D model each - a side-scrolling game's, or walking in 8 facings seen from above, or as pixel art | `creature.py` | creature.md | Codex CLI | `design`, `walk`, `sheet` |
+| pixel art of a character; of a prop | `pixelart.py`; `proppixel.py` | pixel.md | Codex CLI (Tripo for a prop seen from several sides) | the sheets |
+| an isometric prop that moves (a ghost's arms); see-through; wind; a lamp's light; where it blocks | `proprig.py` + `propanim.py`; spec keys; `propshade.py`, `lightedit.py` | pixel.md | Codex CLI for `propanim.py` only | `propanim.py`'s sheets |
+| a character sitting, or put on the user's chair | `charpipe.py sit`, `seat.py` | sitting.md | Codex CLI | `sit --draw` |
 | the ground of a map | `ground.py` | ground.md | - | nothing |
 | hits, splashes, fire round the sprites | `fxpack.py` | pixel.md "Effects from the pack" | - | nothing |
 | a Mixamo move on the rig; attacks that join into a combo | `addclip.py`, `motion.py` | character.md "Moves that join" | - | nothing |
