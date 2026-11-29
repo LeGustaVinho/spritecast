@@ -16,8 +16,10 @@ O SpriteCast envia os PNGs de referência e o prompt diretamente para `codex exe
 Coloque `N.png`, `E.png`, `S.png` e `W.png` numa única pasta. Os quatro PNGs devem ter transparência e a mesma dimensão de tela. Cada folha usa a referência da sua direção.
 
 ```powershell
-python skills/spritecast/scripts/referenceclips.py all work/human-1/references work/human-1 --description "Human-1, an armored space crew member with off-white plates, charcoal joints and turquoise status lights"
+python skills/spritecast/scripts/referenceclips.py all work/human-1/references work/human-1 --description "Human-1, an armored space crew member with off-white plates, charcoal joints and turquoise status lights" --height 1.8
 ```
+
+A câmera é a do jogo: oblíqua a 45°, com o chão e a altura na mesma escala, 96 px por metro (`--ppm`). O prompt pede essa vista ao Codex mesmo que a referência tenha outro ângulo; as referências dão o desenho e a direção do personagem, não a câmera. No `pack`, a figura parada fica com `--height` metros na tela (da sola ao topo da cabeça ou do que ela veste; 1,8 por padrão) na tela das referências, com os pés onde estão os delas. O `character.json` grava `camera` e `height_m`; tiras empacotadas com outra câmera ou escala não se misturam a ele.
 
 O comando gera oito poses por combinação de movimento e direção. Os quatro ciclos de locomoção ocorrem no lugar e mantêm a orientação do sprite. As direções de strafe são relativas ao personagem. A ação de apagar fogo tem início, jato e retorno à postura neutra, com reprodução única no GIF.
 

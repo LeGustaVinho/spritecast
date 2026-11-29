@@ -6,7 +6,16 @@ from pathlib import Path
 from PIL import Image
 
 from codexdraw import draw
-from refpack import COLS, ROWS, pack
+from refpack import CAMERA, COLS, PPM, ROWS, pack
+
+# The game's camera: 45 degrees down, oblique - screen x = world x, screen y = world y - height, so the floor and the
+# height both show at PPM px a metre (refpack.CAMERA). The image model only reads the words; pack sets the scale.
+CAMERA_WORDS = (
+    f"Seen by the game's camera: a 2D top-down view at {CAMERA['pitch']} degrees, oblique and without perspective - "
+    'the floor seen from above and the height standing upright, both at the same scale, so the body keeps its full '
+    'height and the top of the head and shoulders show. Not a steep overhead view, not isometric, not a flat side or '
+    'front view. Draw this camera even where image 1 is seen from another angle.'
+)
 
 VIEWS = {
     'N': ('north, up on screen, seen from behind', 'screen left', 'screen right'),
@@ -50,10 +59,10 @@ def prompt(action, facing, description):
     view, left, right = VIEWS[facing]
     motion = CLIPS[action][2].format(left=left, right=right)
     return (
-        f'Image 1 is the exact neutral pose, camera and design reference for {description}. '
+        f'Image 1 is the exact neutral pose and design reference for {description}. '
         f'Create one landscape game sprite sheet of that same character facing {view} in all frames. '
-        'Retain the steep overhead angle, silhouette proportions, backpack, colors, materials, lighting '
-        'and detail. Treat the attached sprite as the size, orientation and identity guide. '
+        f'{CAMERA_WORDS} Retain the silhouette proportions, backpack, colors, materials, lighting '
+        'and detail. Treat the attached sprite as the orientation and identity guide. '
         f'Lay out exactly {COLS * ROWS} distinct poses in a precise {COLS}-column by {ROWS}-row grid without visible lines. '
         'Process in reading order from top left to bottom right. Center the hips in each cell, at the same '
         'point and subject scale across cells. The feet may shift around their neutral position in a step. '
@@ -84,11 +93,18 @@ def main():
     parser.add_argument('--description', help='Character name and distinguishing features')
     parser.add_argument('--action', choices=CLIPS, action='append')
     parser.add_argument('--facing', choices=VIEWS, action='append')
+    parser.add_argument('--ppm', type=float, default=PPM,
+                        help=f'Pixels a metre on the floor and in height at the 45-degree camera (default {PPM})')
+    parser.add_argument('--height', type=float, default=1.8,
+                        help='The standing figure on screen in metres, soles to the top of the head or of what it wears '
+                             '(default 1.8)')
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--again', action='store_true', help='Regenerate the selected sheets')
     args = parser.parse_args()
     if args.workers < 1:
         parser.error('--workers must be at least 1')
+    if args.ppm <= 0 or args.height <= 0:
+        parser.error('--ppm and --height must be positive')
     if args.phase != 'pack' and not args.description:
         parser.error('--description is required to draw')
     actions = args.action or CLIPS
@@ -115,7 +131,7 @@ def main():
         if failures:
             parser.exit(1, f'{len(failures)} sheet(s) failed. Rerun to resume missing sheets.\n')
     if args.phase in ('pack', 'all'):
-        pack(args.references, args.output, jobs, CLIPS)
+        pack(args.references, args.output, jobs, CLIPS, args.ppm, args.height)
 
 
 if __name__ == '__main__':

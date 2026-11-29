@@ -17,6 +17,9 @@ Remote 3D steps for Tripo and Meshy are optional and use their own credentials.
 
 For four transparent PNGs named `N.png`, `E.png`, `S.png` and `W.png`, use `scripts/referenceclips.py all REFERENCES OUTPUT --description "CHARACTER"`.
 It generates idle, walk, backward walk, left and right strafe, and fire-extinguishing clips for the four cardinal facings.
+The clips are drawn at the game's camera: 45° down, oblique, the floor and the height both at 96 px a metre (`--ppm`); the
+figure is packed `--height` metres tall on screen (soles to the top of the head or of what it wears; 1.8 by default) on the
+references' canvas, its soles where theirs are. The references give the design and the facing, not the camera.
 Each clip produces a GIF and a PNG strip under `OUTPUT/out`. Use `pack` to re-export existing drawings.
 
 The reference pages describe the upstream guide workflows. Their Images API pricing predates the Codex CLI backend.
