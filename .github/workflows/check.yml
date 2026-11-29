@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['skills/**', '.github/workflows/check.yml']
+    paths: ['skills/**', 'tests/**', '.github/workflows/check.yml']
 jobs:
   check:
     strategy:
@@ -26,6 +26,9 @@ jobs:
         run: |
           python skills/spritecast/scripts/doctor.py --fix | tee doctor.txt
           echo "PY=$(grep '^PYTHON=' doctor.txt | cut -d= -f2-)" >> "$GITHUB_ENV"
+      - name: qa unit tests (free, no key)
+        run: |
+          "$PY" -m unittest discover -s tests -v
       - name: try (free, no key)
         run: |
           "$PY" skills/spritecast/scripts/isoprop.py try --out try

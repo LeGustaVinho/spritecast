@@ -1295,7 +1295,7 @@ def half(n, loop=True):
     return 0 if SIDE or not loop else n // 2
 
 
-def finish_3d(s, d):
+def finish_3d(s, d, strict=False):
     """`"draw": false` - no image model draws the frames: the 3D renders themselves are the frames (the toon-shaded model, its own texture), packed the same
     way with their 3D shadows. Nothing paid past the model, but softer: no drawn lines, the model's texture as it came. A side view's
     mirrored facing is not rendered: its frames are its pair's in a mirror, as for drawn frames"""
@@ -1313,7 +1313,7 @@ def finish_3d(s, d):
         flip(d / f'frames/idle-{src}.png', d / f'frames/idle-{dr}.png')
         for name, a in s['actions'].items():
             for k in range(a['frames']): flip(d / f'frames/{name}-{src}-{k}.png', d / f'frames/{name}-{dr}-{k}.png')
-    pack(s, d, {'draw': False})
+    pack(s, d, {'draw': False}, strict=strict)
 
 
 def even_heads(s, d, report, what):
@@ -1349,8 +1349,8 @@ def head_fit(s, d, report, what):
     if fit: report[f'{what} head_fit'] = fit
 
 
-def finish(s, d):
-    if not s['draw']: return finish_3d(s, d)
+def finish(s, d, strict=False):
+    if not s['draw']: return finish_3d(s, d, strict=strict)
     report = {}
     for dr in DIRS:
         if dr in s['mirrored']: continue
@@ -1420,7 +1420,7 @@ def finish(s, d):
         if (d / f'frames/idle-{PAIR[x]}.png').exists(): flipped(Image.open(d / f'frames/idle-{PAIR[x]}.png'), d / f'render/idle-{x}.png').save(d / f'frames/idle-{x}.png'); report[f'idle {x}'] = report.get(f'idle {PAIR[x]}')
     n = TU.apply(SPEC_PATH) if SPEC_PATH else 0                              # what was painted in touchup.py, laid on again
     if n: report['touchup'] = n
-    pack(s, d, report)
+    pack(s, d, report, strict=strict)
     low = low_sheets(s, d)
     if low: print(f"finish: {len(low)} sheets have a frame under {s['redo_below']} - look at them; `redraw` tries again (a sheet twice, then its low frames alone), keeping the better")
 
@@ -1556,6 +1556,7 @@ def redraw(s, d, args):
             else: (d / f'draw/walk-{dr}-single-{x}.png').replace(d / f'draw/walk-{dr}-single-{x}.worse.png')
     if again: finish(s, d)
     preview(s, d)
+    if getattr(args, 'strict', False): run_qa(d / 'out', strict=True)
 
 
 # --- more actions beside the walk ("actions": ["run", "jump"]) ------------------------------------------------------------------------
@@ -1660,14 +1661,36 @@ def action_dirs(s):
     return [x for x in DIRS if x not in s['mirrored']]
 
 
-def pack_px(s, d, px):
+def run_qa(out_dir, strict=False, as_json=False):
+    """Run SpriteCast deterministic QA (11 P0 + 3 P1) over packed strips in ``out_dir`` and write ``qa-report.json``."""
+    import qa as QA, validate as VAL
+    out_dir = Path(out_dir)
+    if not (out_dir / 'character.json').is_file():
+        sys.exit(f'validate: {out_dir / "character.json"} not found - run `finish` or `pack` first')
+    reports = VAL.validate_character_dir(out_dir, include_sources=False)
+    qa_path = out_dir / 'qa-report.json'
+    bundle = QA.save_qa_report(qa_path, reports, merge=False)
+    if as_json:
+        print(json.dumps(bundle, indent=2, default=float))
+    else:
+        for rep in reports.values():
+            if rep.issues: print(QA.format_clip_line(rep), flush=True)
+        print(QA.format_summary(reports, qa_path), flush=True)
+    if strict:
+        blocked = [k for k, r in reports.items() if r.has_blockers()]
+        if blocked:
+            sys.exit(f'QA --strict failed: blocking P0 issues in {", ".join(sorted(blocked))} (see {qa_path})')
+    return reports
+
+
+def pack_px(s, d, px, strict=False):
     """`pack`: out/ again from frames/, or with --px a smaller (or bigger) set in its own folder, the report kept"""
     old = d / 'out/character.json'; rep = json.loads(old.read_text()).get('report', {}) if old.exists() else {}
-    if not px: return pack(s, d, rep)
-    s['frame_px'] = px; (d / f'out-{px}px').mkdir(exist_ok=True); pack(s, d, rep, f'out-{px}px')
+    if not px: return pack(s, d, rep, strict=strict)
+    s['frame_px'] = px; (d / f'out-{px}px').mkdir(exist_ok=True); pack(s, d, rep, f'out-{px}px', strict=strict)
 
 
-def pack(s, d, report, out='out'):
+def pack(s, d, report, out='out', strict=False):
     """strips at frame_px: one box for every frame, so the feet stay put; the anchor is the 3D ground under the character's middle, or
     with "anchor": "soles" the bottom of its shoes standing (what a game whose other characters stand on their soles wants). `out`: the
     folder they go in (`pack --px 64` → out-64px/, from the same full-size frames)"""
@@ -1795,6 +1818,7 @@ def pack(s, d, report, out='out'):
     (d / out / 'character.json').write_text(json.dumps(meta, indent=1))
     print(f"finish: {d / out}  {len(meta['walk'])} walks, {len(meta['idle'])} standing, frame {fw}x{fh}, anchor {meta['anchor']}, "
           f"3D shadows for {len(meta['shadows']['walk'])} walks" + ('' if meta['shadows']['walk'] else ' (none: a side view has no shadow on the ground to see - the game draws its own under the feet)' if SIDE and s.get('pitch') == 0 else ' (none: re-run `render` for the -s.png shadows)'))
+    run_qa(d / out, strict=strict)
 
 
 def with_shadow(d, frame, sh, pad, bg=(240, 236, 228, 255)):
@@ -1845,16 +1869,19 @@ def video(d, meta, S, pad, loops=6):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('step', choices=['turnaround', '3d', 'model', 'rig', 'render', 'draw', 'redraw', 'frame', 'loop', 'finish', 'pack', 'preview', 'facecheck', 'sit'])
+    ap.add_argument('step', choices=['turnaround', '3d', 'model', 'rig', 'render', 'draw', 'redraw', 'frame', 'loop', 'finish', 'pack', 'preview', 'facecheck', 'sit', 'validate'])
     ap.add_argument('--draw', action='store_true', help='sit: draw the seated views (PAID, ~$0.22) and finish them')
     ap.add_argument('--low', action='store_true', help='redraw: an action\'s sheets that are only a little off the render too')
     ap.add_argument('spec'); ap.add_argument('--yes', action='store_true'); ap.add_argument('--again', action='store_true'); ap.add_argument('--only')
-    ap.add_argument('--px', type=int, help='pack: frames this many px tall into out-<px>px/ (the drawings resized once; out/ left as it is)')
+    ap.add_argument('--px', type=int, help='pack/validate: frames this many px tall into out-<px>px/ (the drawings resized once; out/ left as it is)')
     ap.add_argument('--no-render', action='store_true', help='rig: stop before the renders')
     ap.add_argument('--facing', help='frame, loop: the facing'); ap.add_argument('--frame', type=int, help='frame: which frame, from 1')
     ap.add_argument('--with', dest='others', help='facecheck: the other characters\' specs, comma-separated')
     ap.add_argument('--apply', action='store_true', help='facecheck: write the factors into the other specs as "head_fit"')
+    ap.add_argument('--strict', action='store_true', help='finish/pack/redraw/validate: fail with exit code 1 if QA detects blocking P0 issues')
+    ap.add_argument('--json', action='store_true', help='validate: emit QA report JSON to stdout')
     a = ap.parse_args(); s, d = load(a.spec); SPEC_PATH = a.spec
     {'turnaround': lambda: turnaround(s, d, a), '3d': lambda: make3d(s, d, a), 'model': lambda: model(s, d, a), 'rig': lambda: rig(s, d, a), 'render': lambda: render(s, d, a.only.split(',') if a.only else None),
-     'draw': lambda: draw(s, d, a), 'redraw': lambda: redraw(s, d, a), 'frame': lambda: frame_step(s, d, a), 'loop': lambda: loop_gif(s, d, (a.only or 'walk').split(','), a.facing or FRONT), 'finish': lambda: finish(s, d), 'pack': lambda: pack_px(s, d, a.px), 'sit': lambda: sit_draw(s, d, a) if a.draw else sit_render(s, d), 'preview': lambda: preview(s, d),
-     'facecheck': lambda: __import__('facecheck').run(a.spec, (a.others or '').split(','), a.apply)}[a.step]()
+     'draw': lambda: draw(s, d, a), 'redraw': lambda: redraw(s, d, a), 'frame': lambda: frame_step(s, d, a), 'loop': lambda: loop_gif(s, d, (a.only or 'walk').split(','), a.facing or FRONT), 'finish': lambda: finish(s, d, strict=a.strict), 'pack': lambda: pack_px(s, d, a.px, strict=a.strict), 'sit': lambda: sit_draw(s, d, a) if a.draw else sit_render(s, d), 'preview': lambda: preview(s, d),
+     'facecheck': lambda: __import__('facecheck').run(a.spec, (a.others or '').split(','), a.apply),
+     'validate': lambda: run_qa(d / (f'out-{a.px}px' if a.px else 'out'), strict=a.strict, as_json=a.json)}[a.step]()

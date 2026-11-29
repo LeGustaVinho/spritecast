@@ -55,6 +55,7 @@ VIEWS = {'south': "walks straight toward the viewer, DOWN the picture - a FRONT 
          'south-west': "walks toward the LOWER LEFT of the picture - a three-quarter FRONT view: we see its front and its left side"}
 GRID = {4: (4, 1), 6: (3, 2), 8: (4, 2)}; SHEET = (1536, 1024)
 OVER = {}                                     # each facing's frames' overlap with the mannequin, as cut ("redo_below" - 0.5 - marks a frame that left the pose)
+SOURCE_CELLS = {}                             # uncropped RGBA source cells kept in memory for QA cell-clipping checks
 LIMBS_P = ("RIGHT arm is RED and its RIGHT leg YELLOW, its LEFT arm is BLUE and its LEFT leg GREEN")   # a person mannequin's limbs (render_char.html setPlain:
 MARKS = "grey, red, yellow, blue or green"           # an arm and a leg of one colour ran into each other; an animal's fore legs as its arms - seen from the front they overlap)
 LIMBS_A = "RIGHT fore leg is RED and its RIGHT hind leg YELLOW, its LEFT fore leg is BLUE and its LEFT hind leg GREEN"
@@ -329,7 +330,9 @@ def person_prompt(n):
 def walk(s, d, root, args):
     if s['above'] or s['pixel']: return walk_grid(s, d, root, args)
     out = d / 'walk-drawn.png'
-    if out.exists() and not args.again: cut_walk(s, d); return print(f'walk: {out} is there (--again to draw it anew); cut')
+    if out.exists() and not args.again:
+        cut_walk(s, d); run_qa(s, d, only_actions={'walk'}, merge=True, strict=getattr(args, 'strict', False))
+        return print(f'walk: {out} is there (--again to draw it anew); cut')
     g, gj, ds = d / 'walk-guide.png', d / 'walk-guide.json', d / 'design.png'
     if not g.exists() or not gj.exists(): sys.exit('walk: `mannequin` first - and look at walk-guide.png')
     if not ds.exists(): sys.exit('walk: `design` first - the walk is drawn as the design')
@@ -348,6 +351,7 @@ def walk(s, d, root, args):
     if not CP.gate(args, 'walk: one drawing via Codex CLI'): return
     P = walk_prompt(s['frames'], s['person']); (d / 'walk-prompt.txt').write_text(P); c = draw('walk', P, [g, ds], out, f'{SHEET[0]}x{SHEET[1]}')
     print(f'walk: {out}  ${c:.2f}'); cut_walk(s, d); cut_stand(s, d) if s['person'] else None
+    run_qa(s, d, only_actions={'walk'}, merge=True, strict=getattr(args, 'strict', False))
 
 
 def ai_mask(path, im, box):
@@ -469,16 +473,18 @@ def cut_walk(s, d):
     n = s['frames']; src = d / 'walk-drawn.png'; im = Image.open(src).convert('RGB'); info = json.loads((d / 'walk-guide.json').read_text())
     if info.get('n', n) != n: sys.exit(f'cut: walk-guide.png is of {info["n"]} frames, the spec\'s "frames" is {n} - put it back, or run `mannequin` and `walk --again`')
     if im.size != SHEET: im = im.resize(SHEET, Image.LANCZOS)
-    fr = []; moved = []; ov = []; guide = Image.open(d / 'walk-guide.png').convert('RGB')
+    fr = []; moved = []; ov = []; raw_cells = []; guide = Image.open(d / 'walk-guide.png').convert('RGB')
     P = HEAD_MAX if s['person'] else 0                     # (a person's frames are moved across on a canvas this much wider each side: nothing is cut off)
     for i, (cx, cy, cw, ch) in enumerate(cells(n)):
         c, m = figure_in_cell(src, im, (cx, cy, cw, ch), i, n, '`walk --again`'); f = cut_out(c, m); dx = 0
+        raw_cells.append(np.dstack([np.asarray(c.convert('RGB')), (m * 255).astype(np.uint8)]))
         gm = np.asarray(guide.crop((cx, cy, cx + cw, cy + ch))).min(2) < 245
         if s['person']:               # a person's drawing sits where it likes across its cell (a cloak behind pushes the body forward, by a different amount each frame - 17 to 49 px
             dx = head_dx(gm, m, P); moved.append(dx)                                                   # on a guard and a herbalist): each frame is moved so that its HEAD is over the mannequin's
             w = Image.new('RGBA', (cw + 2 * P, ch), (0, 0, 0, 0)); w.paste(f, (P + dx, 0)); f = w
         m2 = np.asarray(f)[:, P:P + cw, 3] > 128; ov.append(round(float((m2 & gm).sum() / max(1, (m2 | gm).sum())), 2))
         fr.append((f, f.getbbox()))
+    SOURCE_CELLS['walk'] = raw_cells
     OVER['east'] = ov; low_overlap(s, 'walk', ov, '`walk --again`')
     if moved:
         print(f'  each frame moved across to put its head over the mannequin\'s: {moved} px')
@@ -696,7 +702,10 @@ def walk_grid(s, d, root, args):
     only = args.only.split(',') if args.only else s['drawn']; bad = [x for x in only if x not in s['drawn']]
     if bad: sys.exit(f'walk: --only {",".join(bad)} - the facings drawn here are {", ".join(s["drawn"])}' + (f' ({", ".join(s["mirrored"])} flipped from their pairs)' if s['mirrored'] else ''))
     jobs = [(x, g) for x in only for g in range(sheets_of(info, x)) if args.again or not drawn_path(s, d, x, g).exists()]
-    if not jobs: print('walk: every facing asked for is drawn (--again to draw anew); cut'); return cut_grid(s, d)
+    if not jobs:
+        print('walk: every facing asked for is drawn (--again to draw anew); cut')
+        cut_grid(s, d)
+        return run_qa(s, d, only_actions={'walk'}, merge=True, strict=getattr(args, 'strict', False))
     if not CP.gate(args, f'walk: {len(jobs)} drawing{"s" if len(jobs) > 1 else ""} via Codex CLI - '
                          + ', '.join(f'{x}' + (f' sheet {g + 1}' if s['pixel'] else '') for x, g in jobs)): return
     spent = 0.0
@@ -706,6 +715,7 @@ def walk_grid(s, d, root, args):
         out.with_name(out.stem.replace('drawn', 'prompt') + '.txt').write_text(P); c = draw(f'walk {x}', P, imgs, out, f'{SHEET[0]}x{SHEET[1]}'); spent += c
         print(f'walk: {out}  ${c:.2f}')
     print(f'walk: ${spent:.2f} spent'); cut_grid(s, d)
+    run_qa(s, d, only_actions={'walk'}, merge=True, strict=getattr(args, 'strict', False))
 
 
 def head_dy(gm, m, P):
@@ -731,13 +741,15 @@ def cut_above(s, d, info, got):
     n = s['frames']; gx, gy = info['anchor']; P = HEAD_MAX; out = {}; ratio = {}
     for x in got:
         src = drawn_path(s, d, x); im = Image.open(src).convert('RGB'); im = im if im.size == SHEET else im.resize(SHEET, Image.LANCZOS)
-        guide = Image.open(guide_path(s, d, x)).convert('RGB'); fs, hs, gh, mv, iou = [], [], [], [], []
+        guide = Image.open(guide_path(s, d, x)).convert('RGB'); fs, hs, gh, mv, iou, raw_cells = [], [], [], [], [], []
         for i, (cx, cy, cw, ch) in enumerate(cells(n)):
             c, m = figure_in_cell(src, im, (cx, cy, cw, ch), i, n, f'`walk --only {x} --again`'); gm = np.asarray(guide.crop((cx, cy, cx + cw, cy + ch))).min(2) < 245
+            raw_cells.append(np.dstack([np.asarray(c.convert('RGB')), (m * 255).astype(np.uint8)]))
             dx = head_dx(gm, m, P) if s['person'] else 0; dy = head_dy(gm, m, P); mv.append((dx, dy))
             w = Image.new('RGBA', (cw + 2 * P, ch + 2 * P), (0, 0, 0, 0)); w.paste(cut_out(c, m), (P + dx, P + dy)); fs.append(w)
             m2 = np.asarray(w)[P:P + ch, P:P + cw, 3] > 128; iou.append(round(float((m2 & gm).sum() / max(1, (m2 | gm).sum())), 2))
             hs.append(np.ptp(np.nonzero(m.any(1))[0])); gh.append(np.ptp(np.nonzero(gm.any(1))[0]))
+        SOURCE_CELLS[f'walk-{x}' if s['above'] else 'walk'] = raw_cells
         ratio[x] = float(np.median(hs) / np.median(gh)); out[x] = [(f, (gx + P, gy + P)) for f in fs]; OVER[x] = iou
         print(f'  {x}: moved {mv} px (across: the head over the mannequin\'s; down: the nearer foot on its); {ratio[x]:.2f}x the mannequin\'s height')
         low_overlap(s, x, iou, f'`walk --only {x} --again`')
@@ -900,7 +912,9 @@ def figures(im):
 def sheet(s, d, root, args, kind):
     if kind not in s['sheets']: sys.exit(f'sheet: "{kind}" is not in the spec\'s "sheets" ({", ".join(s["sheets"]) or "none"})')
     out = d / f'{kind}-drawn.png'
-    if out.exists() and not args.again: cut_sheet(s, d, kind); return print(f'sheet: {out} is there (--again to draw it anew); cut')
+    if out.exists() and not args.again:
+        cut_sheet(s, d, kind); run_qa(s, d, only_actions={kind.lower()}, merge=True, strict=getattr(args, 'strict', False))
+        return print(f'sheet: {out} is there (--again to draw it anew); cut')
     if not (d / 'design.png').exists(): sys.exit('sheet: `design` first')
     if not CP.gate(args, f'sheet {kind}: one drawing via Codex CLI'): return
     w = 'character' if s['person'] or s.get('noun') == 'character' else 'creature'            # ("noun": "character" - a person with no mannequin walk here: the game's own heroine, for a sheet of her struck)
@@ -910,6 +924,7 @@ def sheet(s, d, root, args, kind):
          "(only its shape changes as said), all four FACING RIGHT, their lowest points on one level line across the sheet. Each one whole, none touching another or the "
          "sheet's edge. Plain pure white background: no ground, no shadow, no lines, no numbers, no text.")
     (d / f'{kind}-prompt.txt').write_text(P); c = draw(f'sheet {kind}', P, [blank(d), d / 'design.png'], out, f'{SHEET[0]}x{SHEET[1]}'); print(f'sheet: {out}  ${c:.2f}'); cut_sheet(s, d, kind)
+    run_qa(s, d, only_actions={kind.lower()}, merge=True, strict=getattr(args, 'strict', False))
 
 
 def cut_sheet(s, d, kind):
@@ -926,12 +941,14 @@ def cut_sheet(s, d, kind):
             lo, hi = round(W * (i / 4 - 0.1)), round(W * (i / 4 + 0.1)); seg = ink[lo:hi]; low = seg <= seg.min() + 1; lab, cnt = ndimage.label(low)
             best = max(range(1, cnt + 1), key=lambda r: (lab == r).sum()); xs = np.nonzero(lab == best)[0]; cutx.append(lo + int(xs.mean()))
         print(f'cut: {len(bs)} figures found, not 4 - cut at the emptiest columns near the quarter lines {cutx[1:]}; LOOK at out/{kind}.png'); bs = [[cutx[i], (cutx + [W])[i + 1]] for i in range(4)]
-    fr = []
+    fr = []; raw_cells = []
     for i, (x0, x1) in enumerate(bs):
         c = im.crop((x0, 0, x1, im.height)); f = cut_out(c, key(c, lambda: ai_mask(src, im, (x0, 0, x1, im.height)))); bb = f.getbbox()
         if bb is None: sys.exit(f'cut: figure {i + 1} of {kind}-drawn.png (columns {x0}-{x1}) is empty - the drawing has fewer than four. Look at it; draw it again with '
                                 f'`sheet {kind} --again` (PAID)')
+        raw_cells.append(np.asarray(f))
         fr.append(f.crop(bb))
+    SOURCE_CELLS[kind] = raw_cells
     k = h / fr[0].height
     fr = [f.resize((max(1, round(f.width * k)), max(1, round(f.height * k))), Image.LANCZOS) for f in fr]; hang = bool(o.get('hang'))
     cw = max(f.width for f in fr) + 4; ch = max(f.height for f in fr) + 4; strip = Image.new('RGBA', (cw * 4, ch), (0, 0, 0, 0))
@@ -954,6 +971,30 @@ def note(d, kind, meta):
     if (d / 'scale.txt').exists(): (d / 'scale.txt').unlink()      # (the one scale every picture once shared: each has its own now)
 
 
+def run_qa(s, d, only_actions=None, merge=False, strict=False, as_json=False):
+    """Run deterministic QA (11 P0 + 3 P1) over cut strips in ``d / 'out'`` and save ``qa-report.json``."""
+    import qa as QA, validate as VAL
+    out_dir = d / 'out'
+    if not (out_dir / 'creature.json').is_file():
+        return {}
+    reports = VAL.validate_creature_dir(out_dir, only_actions=only_actions, source_cells_map=SOURCE_CELLS)
+    if not reports:
+        return {}
+    qa_path = out_dir / 'qa-report.json'
+    bundle = QA.save_qa_report(qa_path, reports, merge=merge)
+    if as_json:
+        print(json.dumps(bundle, indent=2, default=float))
+    else:
+        for rep in reports.values():
+            if rep.issues: print(QA.format_clip_line(rep), flush=True)
+        print(QA.format_summary(reports, qa_path), flush=True)
+    if strict:
+        blocked = [k for k, r in reports.items() if r.has_blockers()]
+        if blocked:
+            sys.exit(f'QA --strict failed: blocking P0 issues in {", ".join(sorted(blocked))} (see {qa_path})')
+    return reports
+
+
 def cut(s, d, root, args):
     if s['above'] or s['pixel']:
         if (d / 'walk-guide.json').exists(): cut_grid(s, d)
@@ -962,6 +1003,13 @@ def cut(s, d, root, args):
         if s['person'] and (d / 'design.png').exists(): cut_stand(s, d)
     for kind in s['sheets']:
         if (d / f'{kind}-drawn.png').exists(): cut_sheet(s, d, kind)
+    run_qa(s, d, merge=False, strict=getattr(args, 'strict', False))
+
+
+def validate_cmd(s, d, root, args):
+    if not (d / 'out/creature.json').is_file():
+        sys.exit(f'validate: {d / "out/creature.json"} not found - run `cut` first')
+    run_qa(s, d, merge=False, strict=getattr(args, 'strict', False), as_json=getattr(args, 'json', False))
 
 
 def preview(s, d, root, args):
@@ -986,9 +1034,12 @@ def preview(s, d, root, args):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('step', choices=['design', 'mannequin', 'walk', 'sheet', 'cut', 'preview']); ap.add_argument('spec'); ap.add_argument('kind', nargs='?')
-    ap.add_argument('--yes', action='store_true'); ap.add_argument('--again', action='store_true'); ap.add_argument('--only', default=''); A = ap.parse_args(); S, D, ROOT = load(A.spec)
+    ap.add_argument('step', choices=['design', 'mannequin', 'walk', 'sheet', 'cut', 'preview', 'validate']); ap.add_argument('spec'); ap.add_argument('kind', nargs='?')
+    ap.add_argument('--yes', action='store_true'); ap.add_argument('--again', action='store_true'); ap.add_argument('--only', default='')
+    ap.add_argument('--strict', action='store_true', help='walk/sheet/cut/validate: fail with exit code 1 if QA detects blocking P0 issues')
+    ap.add_argument('--json', action='store_true', help='validate: emit QA report JSON to stdout')
+    A = ap.parse_args(); S, D, ROOT = load(A.spec)
     if A.step == 'sheet':
         if not A.kind: sys.exit('sheet: which one? `creature.py sheet MON.json hurt`')
         sheet(S, D, ROOT, A, A.kind)
-    else: {'design': design, 'mannequin': mannequin, 'walk': walk, 'cut': cut, 'preview': preview}[A.step](S, D, ROOT, A)
+    else: {'design': design, 'mannequin': mannequin, 'walk': walk, 'cut': cut, 'preview': preview, 'validate': validate_cmd}[A.step](S, D, ROOT, A)

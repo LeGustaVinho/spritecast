@@ -42,6 +42,7 @@ For commands that accept `--yes`, use it when ready to run the drawing or the ex
 | the ground of a map | `ground.py` | ground.md | - | nothing |
 | hits, splashes, fire round the sprites | `fxpack.py` | pixel.md "Effects from the pack" | - | nothing |
 | a Mixamo move on the rig; attacks that join into a combo | `addclip.py`, `motion.py` | character.md "Moves that join" | - | nothing |
+| validating sprite animations (P0/P1 QA report) | `validate.py` | below | - | nothing |
 | files for Godot, Unity, Phaser, Aseprite | `export.py` | below | - | nothing |
 | fixing by hand | `touchup.py`; `pixeledit.py` | touchup.md; pixel.md "Fixing by hand" | - | nothing |
 
@@ -219,6 +220,9 @@ A finished character, and the user names their engine: `export.py <name>/out` (f
 `phaser/` (an ES module for Phaser 3), `aseprite/` (one file an action, a tag a facing), `unity/` (copy into `Assets/`: the prefab and
 clips build themselves). A swing's effect goes along as a third sprite. Not read yet: a character's pixel set (give the numbers in
 `pixel.json`) and `creature.py`'s strips (`creature.json`).
+
+## Animation QA (`validate.py`, `qa.py`)
+`referenceclips.py` / `refpack.py`, `charpipe.py` (`finish` / `pack` / `validate`), `creature.py` (`walk` / `sheet` / `cut` / `validate`) and `pixelart.py` automatically run 14 deterministic checks (11 P0 critical: `position_drift`, `pivot_drift`, `identity_drift`, `scale_drift`, `proportion_drift`, `anatomy_errors`, `temporal_incoherence`, `broken_loop`, `frame_misalignment`, `clipping`, `missing_duplicate_frames`; 3 P1 high: `foot_sliding`, `grounding`, `jitter`) and write `out/qa-report.json` without blocking by default. Pass `--strict` to fail with exit code 1 when blocking P0 issues are detected. Run standalone on any strip PNG or output folder: `python scripts/validate.py <out-dir-or-strip.png> [--strict] [--json] [--write] [--anchor-mode ...] [--motion-profile ...]`.
 
 ## Touching up by hand - [reference/touchup.md](reference/touchup.md)
 `touchup.py SPEC.json` (free) is a local page where the user paints fixes: red clears (paper between limbs, a halo), green brings

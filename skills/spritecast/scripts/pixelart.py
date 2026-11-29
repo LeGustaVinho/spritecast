@@ -43,7 +43,7 @@ from PIL import Image
 from scipy import ndimage as ndi
 HERE = Path(__file__).resolve().parent; REPO = HERE
 ap = argparse.ArgumentParser(); ap.add_argument('spec', nargs='?'); ap.add_argument('--px', type=int, default=96); ap.add_argument('--clips', default='walk')
-ap.add_argument('--dirs', default=''); ap.add_argument('--yes', action='store_true'); ap.add_argument('--again', default=''); ap.add_argument('--partial', action='store_true'); ap.add_argument('--no-face-detail', action='store_true'); ap.add_argument('--no-outline', action='store_true'); ap.add_argument('--redraw', action='store_true'); ap.add_argument('--cut', choices=['white', 'ai'], default=None); ap.add_argument('--colours', type=int, default=0); ap.add_argument('--palette', default=''); ap.add_argument('--held-as-drawn', action='store_true'); ap.add_argument('--keep-specks', action='store_true'); ap.add_argument('--manual', action='store_true'); A = ap.parse_args()
+ap.add_argument('--dirs', default=''); ap.add_argument('--yes', action='store_true'); ap.add_argument('--again', default=''); ap.add_argument('--partial', action='store_true'); ap.add_argument('--no-face-detail', action='store_true'); ap.add_argument('--no-outline', action='store_true'); ap.add_argument('--redraw', action='store_true'); ap.add_argument('--cut', choices=['white', 'ai'], default=None); ap.add_argument('--colours', type=int, default=0); ap.add_argument('--palette', default=''); ap.add_argument('--held-as-drawn', action='store_true'); ap.add_argument('--keep-specks', action='store_true'); ap.add_argument('--manual', action='store_true'); ap.add_argument('--strict', action='store_true', help='fail with exit code 1 if QA detects blocking P0 issues'); A = ap.parse_args()
 if A.manual: import os as _os; _os.environ['SPRITECAST_DRAW'] = 'manual'; A.yes = True      # drawn by hand in the ChatGPT app: nothing to pay, so nothing to confirm
 if A.palette == 'list': sys.path.insert(0, str(Path(__file__).resolve().parent)); import pixelkit as P_; P_.show_palettes(); sys.exit()
 if not A.spec: ap.error('the character\'s spec (CHAR.json) is wanted')
@@ -74,7 +74,7 @@ CWP, CHP = 1024 // Z, 1536 // Z; FOOTP = CHP - CHP // 12                        
 CH_ = 32          # the margin a sprite is given on its canvas, px
 NCOL = 24
 FACE_DETAIL = not A.no_face_detail
-HROWS = {}; SIZED = {}; HEADW = {}; PITCH = []; PITCHES = {}; GAPS = {}; EDGE = {}; FINAL = {}; HELDC = {}; REVIEW = {}; SPENT = [0.0]; BASES = {}; DRAWN = {}; EDITED = []; ASIDE = []; SPECKS = []
+HROWS = {}; SIZED = {}; HEADW = {}; PITCH = []; PITCHES = {}; GAPS = {}; EDGE = {}; FINAL = {}; HELDC = {}; REVIEW = {}; LAST_QA = {}; SPENT = [0.0]; BASES = {}; DRAWN = {}; EDITED = []; ASIDE = []; SPECKS = []
 TOUCH = json.loads((W / f'touch-{H}.json').read_text()) if (W / f'touch-{H}.json').exists() else {}
 # how long the machine took: every sheet's drawing and every frame's cut-out, timed when it is made (kept: a later run pays for neither)
 TIMES = json.loads((W / f'times-{H}.json').read_text()) if (W / f'times-{H}.json').exists() else {}; TIMES.setdefault('draw', {}); TIMES.setdefault('cut', {})
@@ -910,6 +910,23 @@ def main():
     if add_:
         for n_ in add_: Image.fromarray(PE.strip_of(bd_ / f'{n_}.png', TOUCH, n_, fw, json.loads((out / 'pixel.json').read_text())['origin'])).save(out / f'{n_}.png')
         PE.apply_frames(out, bd_, TOUCH); print('  frames copied, taken out or moved by hand (pixeledit.py), laid out again as they were left:', {n_: len(v_) for n_, v_ in add_.items()}, '(preview.gif shows the pipeline\'s frames only)')
+    import qa as QA, validate as VAL
+    rinfo_p = d / 'render/render.json'
+    foot_y = json.loads(rinfo_p.read_text()).get('footY') if rinfo_p.exists() else None
+    pivot_map = {}
+    if foot_y is not None:
+        for (c_, dr_) in strips:
+            rh_, rw_ = ren(c_, dr_, 0, hh)[1].shape
+            pivot_map[f'{c_}-{dr_}'] = ((2 * CH_ + rw_ / 2.0 - box[0]) / max(fw, 1), (2 * CH_ + foot_y * rh_ - box[1]) / max(fh, 1))
+    loop_map = {'walk': True, **{k_: bool(v_.get('loop', True)) for k_, v_ in (s.get('actions') or {}).items()}}
+    LAST_QA.clear()
+    LAST_QA.update(VAL.validate_pixel_dir(out, pivot_map=pivot_map or None, loop_map=loop_map))
+    if LAST_QA:
+        qa_path = out / 'qa-report.json'
+        QA.save_qa_report(qa_path, LAST_QA, merge=False)
+        for rep_ in LAST_QA.values():
+            if rep_.issues: print(' ', QA.format_clip_line(rep_), flush=True)
+        print(' ', QA.format_summary(LAST_QA, qa_path), flush=True)
     if SMALL: import pixelsmall; pixelsmall.main(A.spec, 64, SMALL)
 
 
@@ -945,3 +962,7 @@ if A.redraw:
                 live.replace(worse); prev.replace(live); worse.replace(prev); back += 1          # (the try's name keeps counting the tries)
         if back: REVIEW.clear(); main()
         print(f'redraw: ${SPENT[0]:.2f} spent')
+if A.strict and LAST_QA:
+    blocked_ = [k_ for k_, r_ in LAST_QA.items() if r_.has_blockers()]
+    if blocked_:
+        sys.exit(f'QA --strict failed: blocking P0 issues in {", ".join(sorted(blocked_))} (see {d / f"out-pixel{H}" / "qa-report.json"})')
